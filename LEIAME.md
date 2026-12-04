@@ -25,12 +25,14 @@ petagenda/
 ├── index.html          → tela de login / criar conta
 ├── app.html            → painel do pet shop
 ├── agendar.html        → página pública de agendamento (?loja=slug)
+├── admin.html          → painel do administrador (só você)
 ├── css/style.css       → visual
 ├── js/config.js        → ⚠️ ÚNICO arquivo que você edita
 ├── js/core.js          → conexão e utilidades
 ├── js/login.js         → lógica do login
 ├── js/app.js           → lógica do painel
 ├── js/agendar.js       → lógica do agendamento online
+├── js/admin.js         → lógica do painel do administrador
 └── supabase/schema.sql → banco de dados completo (cole no Supabase)
 ```
 
@@ -134,9 +136,32 @@ No plano grátis, um projeto com pouca atividade durante uma semana é pausado (
 | "Invalid API key" | Copiou a chave errada. Use a *anon public* |
 | Não chega e-mail de confirmação | Veja o spam, ou desligue *Confirm email* (Passo 5). O e-mail grátis do Supabase tem limite de envios por hora; para volume, configure um SMTP próprio em *Authentication → SMTP* |
 | Link de confirmação abre "localhost" | Ajuste o *Site URL* (Passo 5) |
-| "permission denied" | Rode o `schema.sql` novamente, inteiro |
+| "permission denied" ou o painel não carrega depois do login | Rode o `schema.sql` novamente, inteiro (a versão atual já inclui as permissões exigidas pelos projetos Supabase novos) |
 | Página de agendamento diz "indisponível" | A loja está vencida/inativa ou o slug do link está errado |
 | Alterei e não mudou | Aguarde 1 min o Cloudflare publicar e recarregue com Ctrl+F5 |
+
+---
+
+## Painel do administrador (só você)
+
+Uma página exclusiva para você gerenciar todos os clientes: ver quem está ativo, em teste, vencendo ou vencido, renovar com um clique (+30 dias ou +1 ano), definir o valor da mensalidade de cada um, bloquear/desbloquear e mandar a cobrança pronta pelo WhatsApp. No topo aparece a sua receita mensal recorrente (MRR).
+
+**Como ativar (uma vez só):**
+
+1. Crie a sua conta normalmente no sistema (tela de login → *Criar conta*), com o e-mail que será o administrador.
+2. No Supabase, abra **SQL Editor → New query**, cole o comando abaixo trocando o e-mail e clique em **Run**:
+
+```sql
+insert into public.admins (user_id)
+select id from auth.users where email = 'seu@email.com'
+on conflict do nothing;
+```
+
+3. Acesse **seusite.pages.dev/admin.html** e entre com esse e-mail e senha.
+
+**Segurança:** a página não aparece em nenhum menu, e mesmo que alguém descubra o endereço, o banco de dados recusa qualquer pessoa que não esteja na tabela `admins`. Os donos dos estabelecimentos continuam sem conseguir alterar plano, valor ou vencimento.
+
+**Já tinha instalado uma versão anterior?** Rode o `schema.sql` inteiro de novo no SQL Editor (ele não apaga dados) e depois faça o passo 2.
 
 ---
 

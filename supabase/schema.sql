@@ -147,6 +147,14 @@ create trigger petshop_servicos_padrao after insert on public.petshops
 for each row execute function public.tg_petshop_servicos_padrao();
 
 -- ---------------------------------------------------------------------
+-- 2.5) PERMISSÕES DA API (obrigatório em projetos Supabase criados a partir de 30/05/2026)
+--      Libera as tabelas para o site. A segurança continua garantida pelo RLS abaixo.
+-- ---------------------------------------------------------------------
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.clientes, public.pets, public.servicos, public.agendamentos, public.lancamentos to authenticated;
+grant select, insert on public.petshops to authenticated;
+
+-- ---------------------------------------------------------------------
 -- 3) SEGURANÇA (RLS): cada pet shop só enxerga os próprios dados
 -- ---------------------------------------------------------------------
 
@@ -285,3 +293,79 @@ grant execute on function public.agendar_publico(text, uuid, timestamptz, text, 
 grant execute on function public.meu_petshop_ativo() to anon, authenticated;
 
 -- Pronto! Volte ao LEIAME e siga para o passo do GitHub.
+
+-- =====================================================================
+-- 5) PAINEL DO ADMINISTRADOR (admin.html)
+--    Só quem estiver na tabela "admins" consegue usar estas funções.
+--    Para se tornar admin, rode (trocando o e-mail):
+--    insert into public.admins (user_id)
+--      select id from auth.users where email = 'seu@email.com'
+--      on conflict do nothing;
+-- =====================================================================
+
+create table if not exists public.admins (
+  user_id   uuid primary key references auth.users(id) on delete cascade,
+  criado_em timestamptz not null default now()
+);
+alter table public.admins enable row level security;   -- sem políticas: ninguém lê pela API
+revoke all on public.admins from anon, authenticated;
+
+alter table public.petshops add column if not exists valor_mensal numeric(10,2) not null default 0;
+alter table public.petshops add column if not exists obs_admin text;
+
+create or replace function public.eh_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins where user_id = auth.uid())
+$$;
+
+create or replace function public.admin_listar()
+returns table(id uuid, nome text, slug text, whatsapp text, email text, plano text, ativo boolean,
+              vence_em date, valor_mensal numeric, obs_admin text, criado_em timestamptz,
+              clientes bigint, agendamentos_30d bigint)
+language plpgsql stable security definer set search_path = public, auth as $$
+begin
+  if not public.eh_admin() then raise exception 'Acesso restrito ao administrador'; end if;
+  return query
+    select p.id, p.nome, p.slug, p.whatsapp, u.email::text, p.plano, p.ativo, p.vence_em,
+           p.valor_mensal, p.obs_admin, p.criado_em,
+           (select count(*) from public.clientes c where c.petshop_id = p.id),
+           (select count(*) from public.agendamentos a where a.petshop_id = p.id and a.criado_em > now() - interval '30 days')
+    from public.petshops p
+    left join auth.users u on u.id = p.dono_id
+    order by p.vence_em asc;
+end $$;
+
+create or replace function public.admin_atualizar(p_id uuid, p_plano text, p_vence date, p_ativo boolean, p_valor numeric, p_obs text default null)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.eh_admin() then raise exception 'Acesso restrito ao administrador'; end if;
+  update public.petshops set plano = coalesce(nullif(trim(p_plano),''), plano), vence_em = p_vence,
+         ativo = p_ativo, valor_mensal = coalesce(p_valor,0), obs_admin = p_obs
+   where id = p_id;
+  if not found then raise exception 'Loja não encontrada'; end if;
+end $$;
+
+create or replace function public.admin_renovar(p_id uuid, p_dias int)
+returns date language plpgsql security definer set search_path = public as $$
+declare v date;
+begin
+  if not public.eh_admin() then raise exception 'Acesso restrito ao administrador'; end if;
+  if p_dias < 1 or p_dias > 800 then raise exception 'Quantidade de dias inválida'; end if;
+  update public.petshops
+     set vence_em = greatest(vence_em, current_date) + p_dias,
+         ativo = true,
+         plano = case when plano = 'teste' then 'essencial' else plano end
+   where id = p_id
+  returning vence_em into v;
+  if v is null then raise exception 'Loja não encontrada'; end if;
+  return v;
+end $$;
+
+revoke all on function public.eh_admin() from public;
+revoke all on function public.admin_listar() from public;
+revoke all on function public.admin_atualizar(uuid, text, date, boolean, numeric, text) from public;
+revoke all on function public.admin_renovar(uuid, int) from public;
+grant execute on function public.eh_admin() to authenticated;
+grant execute on function public.admin_listar() to authenticated;
+grant execute on function public.admin_atualizar(uuid, text, date, boolean, numeric, text) to authenticated;
+grant execute on function public.admin_renovar(uuid, int) to authenticated;
